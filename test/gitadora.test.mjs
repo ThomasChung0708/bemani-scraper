@@ -48,6 +48,15 @@ test("profile and Skill use distinct units, limit each table to 25 and keep inst
   assert.equal(parseTargets("<html></html>", group), null);
 });
 
+test("an explicit empty Skill group is valid, but missing, hidden or login pages are not", () => {
+  const empty = '<div class="common_tb_frame_black" style="padding:50px">\n  スキル対象曲がありません。\n</div>';
+  assert.deepEqual(parseTargets(empty, group), []);
+  assert.equal(parseTargets("<script>" + empty + "</script>", group), null);
+  assert.equal(parseTargets('<input type="password">' + empty, group), null);
+  assert.equal(parseTargets(null, group), null);
+  assert.equal(parseTargets(empty.replace("スキル対象曲がありません。", "エラー"), group), null);
+});
+
 test("detail requires matching part, difficulty and achievement; DRUM can have an empty suffix", () => {
   const chart = parseTargets(table(row), group)[0].chart;
   const guitar = detail.replace("BASS", "GUITAR").replace("958,233", "1");
@@ -78,7 +87,9 @@ test("pipeline follows only local detail links, saves no URLs in charts and repa
     assert.equal(origin, "https://p.eagate.573.jp");
     let html = profile;
     if (pathname.endsWith("/skill.html")) {
-      html = table(searchParams.get("gtype") === "gf" && searchParams.get("stype") === "1" ? row + foreign : "");
+      html = searchParams.get("gtype") === "dm"
+        ? '<div class="common_tb_frame_black">スキル対象曲がありません。</div>'
+        : table(searchParams.get("stype") === "1" ? row + foreign : "");
     } else if (pathname.endsWith("/music_detail.html")) {
       assert.equal(searchParams.get("index"), "42");
       html = detail;

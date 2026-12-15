@@ -50,7 +50,11 @@ export function parseTargets(raw, group) {
   if (!table) {
     // The other instrument may have records even when this one has never been played.
     const check = classifyKonamiResponse({ status: 200, html: raw });
-    return check.status === "no_playdata" ? [] : null;
+    if (check.status === "no_playdata") return [];
+    if (!check.ok) return null;
+    // An empty HOT or OTHER list uses a message panel in place of the table.
+    const emptyGroup = /<div\b[^>]*class=["'][^"']*\bcommon_tb_frame_black\b[^"']*["'][^>]*>\s*スキル対象曲がありません。?\s*<\/div>/i;
+    return emptyGroup.test(html) ? [] : null;
   }
   const targets = [];
   for (const [row] of table[1].matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)) {
