@@ -196,13 +196,12 @@ Usage:
 
 Options:
   --only sdvx,iidx,...   Run only specified games (sdvx,iidx,popn,jubeat,ddr,gitadora)
-                         GITADORA Skill targets require explicit selection.
   --skip popn,...        Skip specified games
   --no-premium           Force Basic HTML scraping even if eaPREMIUM is active
-  --skip-meta            Skip metadata backfill and GITADORA detail pages
-  --force-meta           Re-fetch all metadata caches (SDVX, pop'n, jubeat, DDR)
+  --skip-meta            Skip metadata backfill
+  --force-meta           Re-fetch all metadata caches
   --current-only         Fetch current version only (IIDX / pop'n)
-  --max-pages <n>        Limit paginated pages per style/game or GITADORA detail pages
+  --max-pages <n>        Limit paginated pages per style/game
   --hook <path>          Post-scrape .mjs module or executable script
   --notify-on-expire     Send macOS notification on login_expired / blocked
 `);

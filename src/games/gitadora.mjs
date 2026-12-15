@@ -2,12 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { classifyKonamiResponse } from "../core/classify.mjs";
 import {
-  decodeHtml, ensureDir, nowJst, randDelay, sleep, snapshotName, stripScriptsAndStyles, stripTags,
+  decodeHtml, ensureDir, nowJst, randDelay, readJson, resolveDataRoot, sleep,
+  snapshotName, stripScriptsAndStyles, stripTags, writeJsonAtomic,
 } from "../core/html.mjs";
 import { absUrl, hubUrl } from "../core/sites.mjs";
 
 export const GAME = "gitadora";
-export const PARSER_VERSION = "1.0.1";
+export const PARSER_VERSION = "1.1.0";
 
 const GROUPS = [
   { gtype: "gf", stype: 1, category: "HOT" },
@@ -97,11 +98,14 @@ export function parseDetail(raw, chart) {
       const value = (index) => number(stripTags(rows[index][0][0]));
       const badge = (index) => {
         const td = rows[2][index][0];
-        return stripTags(td) || td.match(/class=["']([^"']*)/i)?.[1].trim().split(/\s+/)[2] || null;
+        const token = stripTags(td) || td.match(/class=["']([^"']*)/i)?.[1].trim().split(/\s+/)[2];
+        return token && token.toLowerCase() !== "none" ? token : null;
       };
       if (value(3) !== chart.achievement || value(4) == null) return null;
+      // Ordinary clears have an empty score_data_clear cell without a badge class.
+      const clear_count = value(1);
       return {
-        play_count: value(0), clear_count: value(1), lamp: badge(0), rank: badge(1),
+        play_count: value(0), clear_count, lamp: badge(0) ?? (clear_count > 0 ? "clear" : null), rank: badge(1),
         score: value(4), max_combo: value(5),
       };
     }
@@ -127,7 +131,24 @@ function detailUrl(href, listUrl, expected) {
   }
 }
 
-export async function fetchGame({ sites, outRoot, fetchPage, skipMeta, maxPages, log = console.error }) {
+function detailKey({ part, difficulty, title, achievement }) {
+  return JSON.stringify([part, difficulty, title, achievement]);
+}
+
+function loadMeta(file, player, warnings) {
+  if (!player || !fs.existsSync(file)) return {};
+  try {
+    const meta = readJson(file);
+    if (meta.schema_version === 1 && meta.player_name === player) return meta.charts || {};
+  } catch {
+    warnings.push("Unreadable GITADORA chart cache. Ignoring cached details.");
+  }
+  return {};
+}
+
+export async function fetchGame({
+  root, sites, outRoot, fetchPage, skipMeta = false, forceMeta = false, maxPages = null, log = console.error,
+}) {
   const game = sites.games[GAME];
   const started_at = nowJst();
   const snapDir = path.join(outRoot, GAME, "snapshots", snapshotName(started_at));
@@ -138,13 +159,17 @@ export async function fetchGame({ sites, outRoot, fetchPage, skipMeta, maxPages,
   const expected = new URL(absUrl(sites, game, game.paths.music_detail.split("?")[0]));
   let failure;
 
-  async function get(url, referrer, name, allowEmptyGroup = false) {
+  async function get(url, referrer, name, { allowEmptyGroup = false, detail = false } = {}) {
     await sleep(randDelay());
     const res = await fetchPage(url, referrer);
     const check = classifyKonamiResponse(res, {
-      requestedUrl: url, basicCourseDeny: sites.basic_course_deny,
+      requestedUrl: url, basicCourseDeny: sites.basic_course_deny, requirePlaydata: !detail,
     });
     if (!check.ok && !(allowEmptyGroup && check.status === "no_playdata")) {
+      if (detail && !check.abortRun) {
+        result.warnings.push("Skipped detail " + name + ": " + check.status);
+        return null;
+      }
       failure = {
         ...result, status: check.status, error: check.reason, hint: check.hint,
         abortRun: check.abortRun, exitCode: check.exitCode,
@@ -159,36 +184,67 @@ export async function fetchGame({ sites, outRoot, fetchPage, skipMeta, maxPages,
   try {
     const profile = await get(profileUrl, hubUrl(sites, game), "profile");
     if (profile == null) return failure;
+    const { player_name } = parseProfile(profile);
+    const metaPath = path.join(resolveDataRoot(root, outRoot), GAME, "chart-meta.json");
+    const charts = loadMeta(metaPath, player_name, result.warnings);
+    const cached = {};
+    const meta = { fetched: 0, skipped_cached: 0, failed: 0 };
     let count = 0;
     let stopDetails = Boolean(skipMeta);
     for (const group of GROUPS) {
       const key = group.gtype + "_" + group.stype;
       const url = absUrl(sites, game, game.paths.skill, group);
-      const html = await get(url, profileUrl, key, true);
+      const html = await get(url, profileUrl, key, { allowEmptyGroup: true });
       if (html == null) return failure;
       const targets = parseTargets(html, group);
       if (!targets) return { ...result, status: "suspect", error: "Unrecognized Skill table: " + key };
-      if (stopDetails) continue;
       // Detail links identify a position within this list. Follow them before switching lists.
       const seen = new Set();
       for (const { href, chart } of targets) {
-        if (maxPages > 0 && count >= maxPages) break;
+        const id = detailKey(chart);
+        if ((!forceMeta || skipMeta) && charts[id]?.score > 0) {
+          cached[id] = charts[id];
+          meta.skipped_cached++;
+          continue;
+        }
+        // Even after hitting the request limit, keep checking the remaining cache keys.
+        if (stopDetails || (maxPages != null && count >= maxPages)) continue;
         const detail = detailUrl(href, url, expected);
         if (!detail || seen.has(detail)) continue;
         seen.add(detail);
         count++;
         log(JSON.stringify({ game: GAME, step: "detail", group: key, current: chart.position, total: targets.length }));
-        const page = await get(detail, url, key + "_" + chart.position);
-        if (page == null) return failure;
+        const page = await get(detail, url, key + "_" + chart.position, { detail: true });
+        if (failure) return failure;
+        if (page == null) {
+          meta.failed++;
+          continue;
+        }
         if (temporaryDetailError(page)) {
           stopDetails = true;
-          break;
+          meta.failed++;
+          continue;
+        }
+        const parsed = parseDetail(page, chart);
+        if (parsed?.score > 0) {
+          charts[id] = parsed;
+          meta.fetched++;
+        } else {
+          meta.failed++;
         }
       }
     }
-    return { ...result, status: "ok" };
+    if (player_name && meta.fetched) {
+      writeJsonAtomic(metaPath, { schema_version: 1, updated_at: nowJst(), player_name, charts });
+    }
+    // Freeze cache hits so offline reparse never reads a later run's live cache.
+    writeJsonAtomic(path.join(snapDir, "fetch-meta.json"), {
+      started_at, finished_at: nowJst(), pages_fetched: result.pages_fetched,
+      meta, cached, warnings: result.warnings, status: "raw_ok",
+    });
+    return { ...result, status: "ok", meta };
   } catch (err) {
-    return { ...result, status: "failed", error: err.message, abortRun: true };
+    return { ...result, status: "failed", error: String(err?.message || err), abortRun: false, exitCode: 1 };
   }
 }
 
@@ -197,10 +253,13 @@ export function parseSnapshot(snapDir, { fetchResult } = {}) {
   const files = fs.readdirSync(raw).filter((f) => f.endsWith(".html"));
   const read = (key) => files.includes(key + ".html")
     ? fs.readFileSync(path.join(raw, key + ".html"), "utf8") : null;
-  const captured_at = fetchResult?.started_at || nowJst(fs.statSync(raw).mtime);
+  const metaPath = path.join(snapDir, "fetch-meta.json");
+  const fetchMeta = fs.existsSync(metaPath) ? readJson(metaPath) : {};
+  const captured_at = fetchResult?.started_at || fetchMeta.started_at || nowJst(fs.statSync(raw).mtime);
   const result = {
     started_at: captured_at, finished_at: nowJst(), parser_version: PARSER_VERSION,
-    pages_fetched: files.length, warnings: [],
+    pages_fetched: files.length, meta: fetchMeta.meta,
+    warnings: [...(fetchResult?.warnings || fetchMeta.warnings || [])],
   };
   const profile = parseProfile(read("profile"));
   if (!profile.player_name && profile.gf_skill == null && profile.dm_skill == null) {
@@ -220,11 +279,11 @@ export function parseSnapshot(snapDir, { fetchResult } = {}) {
         charts.push(chart);
         continue;
       }
-      const detail = html && parseDetail(html, chart);
-      if (html && !detail) {
-        return { ...result, status: "suspect", error: "Unrecognized or mismatched detail: " + name };
+      const detail = html != null ? parseDetail(html, chart) : fetchMeta.cached?.[detailKey(chart)];
+      if (html != null && !detail) {
+        result.warnings.push("Unrecognized or mismatched detail: " + name + ". Kept Skill table data.");
       }
-      charts.push({ ...chart, ...detail });
+      charts.push({ ...detail, ...chart });
     }
   }
   for (const style of ["gf", "dm"]) {

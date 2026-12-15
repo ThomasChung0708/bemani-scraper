@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolveSelectedGames, runScrapePipeline } from "../src/core/pipeline.mjs";
 import { loadSites } from "../src/core/sites.mjs";
-import { parseTargets, parseProfile, parseSnapshot, parseDetail } from "../src/games/gitadora.mjs";
+import { fetchGame, parseTargets, parseProfile, parseSnapshot, parseDetail } from "../src/games/gitadora.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const profile = `<div class="profile_name_frame">A &amp; B</div>
@@ -76,6 +76,19 @@ function temp(t) {
   return dir;
 }
 
+test("DM ordinary clears have no badge class; preserve explicit badges and normalize none", () => {
+  const chart = { part: "DRUM", difficulty: "EXTREME", achievement: 91.83 };
+  const ordinary = detail.replace("BASS", "").replace("icon clear", "score_data_clear ")
+    .replace("icon S", "score_data_rank none");
+  const parsed = parseDetail(ordinary, chart);
+  assert.equal(parsed.lamp, "clear");
+  assert.equal(parsed.rank, null);
+  assert.equal(parseDetail(ordinary.replace("9 回", "0 回"), chart).lamp, null);
+  for (const token of ["fc", "exc"]) {
+    assert.equal(parseDetail(ordinary.replace("score_data_clear ", "score_data_clear " + token), chart).lamp, token);
+  }
+});
+
 test("pipeline follows only local detail links, saves no URLs in charts and reparses offline", async (t) => {
   const outRoot = temp(t);
   const calls = [];
@@ -108,9 +121,95 @@ test("pipeline follows only local detail links, saves no URLs in charts and repa
   assert.equal(summary.results[0].charts_with_score, 1);
   assert.deepEqual(parseSnapshot(snap).scores.charts, latest.charts);
   fs.writeFileSync(path.join(snap, "raw", "gf_1_1.html"), "<h2>Unknown layout</h2>");
-  assert.equal(parseSnapshot(snap).status, "suspect");
+  const partial = parseSnapshot(snap);
+  assert.equal(partial.status, "ok");
+  assert.match(partial.warnings[0], /mismatched detail: gf_1_1/);
+  assert.equal(partial.scores.charts[0].skill, 128.56);
+  assert.equal(partial.scores.charts[0].score, undefined);
   fs.unlinkSync(path.join(snap, "raw", "dm_1.html"));
   assert.equal(parseSnapshot(snap).status, "suspect");
+});
+
+// Keep each mock run in its own snapshot even when test timers are accelerated.
+function mockGame(t) {
+  t.mock.method(globalThis, "setTimeout", (fn) => setImmediate(fn));
+  const outRoot = temp(t);
+  const sites = loadSites(root);
+  let time = Date.now();
+  return async ({ rows = row, onDetail, player = profile, ...opts } = {}) => {
+    const calls = [];
+    const fetchPage = async (url) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.endsWith("/music_detail.html")) {
+        calls.push(searchParams.get("index"));
+        if (onDetail) return onDetail(calls.length, url);
+        return { status: 200, url, html: detail };
+      }
+      const hot = searchParams.get("gtype") === "gf" && searchParams.get("stype") === "1";
+      return { status: 200, url, html: pathname.endsWith("/skill.html") ? table(hot ? rows : "") : player };
+    };
+    const run = await fetchGame({ root, sites, outRoot, fetchPage, log() {}, ...opts });
+    const snap = run.snapDir + "-" + time++;
+    fs.renameSync(run.snapDir, snap);
+    return { calls, run, snap, cache: path.join(outRoot, "_data", "gitadora", "chart-meta.json") };
+  };
+}
+
+test("incremental detail fetch respects cache identity, limits, skip, force and offline reparse", async (t) => {
+  const fetch = mockGame(t);
+  const second = row.replace("42", "43").replace("A &amp; B", "Different");
+  const first = await fetch({ rows: row + second, maxPages: 1 });
+  assert.deepEqual(first.calls, ["42"]);
+  assert.equal(fs.existsSync(first.cache), true);
+  const next = await fetch({ rows: second + row, maxPages: 1 });
+  assert.deepEqual(next.calls, ["43"]);
+  assert.equal(next.run.meta.skipped_cached, 1);
+  assert.equal(parseSnapshot(next.snap).charts_with_score, 2);
+  const warm = await fetch({ rows: row + second });
+  assert.deepEqual(warm.calls, []);
+  const changed = row.replace("91.83", "91.84");
+  const skipped = await fetch({ rows: changed + second, skipMeta: true });
+  assert.deepEqual(skipped.calls, []);
+  assert.equal(parseSnapshot(skipped.snap).charts_with_score, 1);
+  assert.deepEqual((await fetch({ rows: changed, maxPages: 0 })).calls, []);
+  const mismatch = await fetch({ rows: changed + second });
+  assert.deepEqual(mismatch.calls, ["42"]);
+  const parsed = parseSnapshot(mismatch.snap);
+  assert.equal(parsed.status, "ok");
+  assert.match(parsed.warnings[0], /mismatched/);
+  assert.equal(parsed.scores.charts[0].score, undefined);
+  assert.equal(parsed.scores.charts[1].score, 958233);
+  assert.deepEqual((await fetch({ rows: changed })).calls, ["42"]);
+  assert.deepEqual((await fetch({ rows: row.replace("BASS", "GUITAR") })).calls, ["42"]);
+  assert.deepEqual((await fetch({ rows: row.replace("EXTREME", "MASTER") })).calls, ["42"]);
+  const forced = await fetch({
+    forceMeta: true,
+    onDetail: () => ({ status: 200, html: detail.replace("958,233", "999,999") }),
+  });
+  assert.deepEqual(forced.calls, ["42"]);
+  assert.equal(parseSnapshot((await fetch()).snap).scores.charts[0].score, 999999);
+  assert.equal(parseSnapshot(warm.snap).scores.charts[0].score, 958233);
+  assert.deepEqual((await fetch({ player: profile.replace("A &amp; B", "Other") })).calls, ["42"]);
+});
+
+test("optional detail errors are local, while a login redirect still aborts", async (t) => {
+  const fetch = mockGame(t);
+  const rows = row + row.replace("42", "43").replace("A &amp; B", "Different");
+  const partial = await fetch({
+    rows,
+    onDetail: (i) => i === 1 ? { status: 404, html: "" } : { status: 200, html: "プレーデータがありません" + detail },
+  });
+  assert.deepEqual(partial.calls, ["42", "43"]);
+  const parsed = parseSnapshot(partial.snap);
+  assert.equal(parsed.status, "ok");
+  assert.equal(parsed.charts_with_score, 1);
+  assert.match(parsed.warnings[0], /version_outdated/);
+  const failed = await fetch({ onDetail: () => { throw new Error("unexpected"); } });
+  assert.equal(failed.run.status, "failed");
+  assert.equal(failed.run.abortRun, false);
+  const expired = await fetch({ onDetail: () => ({ status: 200, html: '<input type="password">' }) });
+  assert.equal(expired.run.status, "login_expired");
+  assert.equal(expired.run.abortRun, true);
 });
 
 test("a temporary detail error stops optional requests but preserves the four Skill lists", async (t) => {
