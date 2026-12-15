@@ -7,7 +7,7 @@ import {
 import { absUrl, hubUrl } from "../core/sites.mjs";
 
 export const GAME = "gitadora";
-export const PARSER_VERSION = "1.0.0";
+export const PARSER_VERSION = "1.0.1";
 
 const GROUPS = [
   { gtype: "gf", stype: 1, category: "HOT" },
@@ -109,6 +109,12 @@ export function parseDetail(raw, chart) {
   return null;
 }
 
+// A temporary error may be served as HTTP 200. Never treat it as a score.
+function temporaryDetailError(html) {
+  const text = stripTags(html);
+  return text.includes("エラーが発生しました。") && text.includes("時間をおいてもう一度お試しください");
+}
+
 function detailUrl(href, listUrl, expected) {
   if (!href) return null;
   try {
@@ -153,7 +159,8 @@ export async function fetchGame({ sites, outRoot, fetchPage, skipMeta, maxPages,
   try {
     const profile = await get(profileUrl, hubUrl(sites, game), "profile");
     if (profile == null) return failure;
-    const details = new Map();
+    let count = 0;
+    let stopDetails = Boolean(skipMeta);
     for (const group of GROUPS) {
       const key = group.gtype + "_" + group.stype;
       const url = absUrl(sites, game, game.paths.skill, group);
@@ -161,19 +168,23 @@ export async function fetchGame({ sites, outRoot, fetchPage, skipMeta, maxPages,
       if (html == null) return failure;
       const targets = parseTargets(html, group);
       if (!targets) return { ...result, status: "suspect", error: "Unrecognized Skill table: " + key };
-      if (skipMeta) continue;
+      if (stopDetails) continue;
+      // Detail links identify a position within this list. Follow them before switching lists.
+      const seen = new Set();
       for (const { href, chart } of targets) {
+        if (maxPages > 0 && count >= maxPages) break;
         const detail = detailUrl(href, url, expected);
-        if (!detail) continue;
-        details.set(detail, { referrer: url, name: key + "_" + chart.position });
+        if (!detail || seen.has(detail)) continue;
+        seen.add(detail);
+        count++;
+        log(JSON.stringify({ game: GAME, step: "detail", group: key, current: chart.position, total: targets.length }));
+        const page = await get(detail, url, key + "_" + chart.position);
+        if (page == null) return failure;
+        if (temporaryDetailError(page)) {
+          stopDetails = true;
+          break;
+        }
       }
-    }
-    let count = 0;
-    for (const [url, { referrer, name }] of details) {
-      if (maxPages > 0 && count >= maxPages) break;
-      log(JSON.stringify({ game: GAME, step: "detail", current: ++count, total: details.size }));
-      const html = await get(url, referrer, name);
-      if (html == null) return failure;
     }
     return { ...result, status: "ok" };
   } catch (err) {
@@ -196,6 +207,7 @@ export function parseSnapshot(snapDir, { fetchResult } = {}) {
     return { ...result, status: "suspect", error: "Unrecognized GITADORA profile" };
   }
   const charts = [];
+  let unavailable = 0;
   for (const group of GROUPS) {
     const key = group.gtype + "_" + group.stype;
     const targets = parseTargets(read(key), group);
@@ -203,6 +215,11 @@ export function parseSnapshot(snapDir, { fetchResult } = {}) {
     for (const { chart } of targets) {
       const name = key + "_" + chart.position;
       const html = read(name);
+      if (html && temporaryDetailError(html)) {
+        unavailable++;
+        charts.push(chart);
+        continue;
+      }
       const detail = html && parseDetail(html, chart);
       if (html && !detail) {
         return { ...result, status: "suspect", error: "Unrecognized or mismatched detail: " + name };
@@ -217,6 +234,7 @@ export function parseSnapshot(snapDir, { fetchResult } = {}) {
   }
   if (!charts.length) return { ...result, status: "no_playdata", error: "No Skill targets" };
   const scored = charts.filter((c) => c.score > 0).length;
+  if (unavailable) result.warnings.push("Temporary error on " + unavailable + " detail page(s). Kept Skill table data only for those targets.");
   if (scored < charts.length) result.warnings.push("Some targets have no detail score (" + scored + "/" + charts.length + ")");
   return {
     ...result, status: "ok", charts_parsed: charts.length, charts_with_score: scored,

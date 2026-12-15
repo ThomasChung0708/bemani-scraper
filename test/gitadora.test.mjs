@@ -99,6 +99,7 @@ test("pipeline follows only local detail links, saves no URLs in charts and repa
   const summary = await runScrapePipeline({ root, outRoot, fetchPage, options: { only: ["gitadora"] }, log() {} });
   assert.equal(summary.exitCode, 0);
   assert.equal(calls.length, 7);
+  assert.match(calls[3], /music_detail\.html/);
   const snap = path.join(outRoot, "gitadora", "snapshots", summary.results[0].snapshot);
   const latest = JSON.parse(fs.readFileSync(path.join(outRoot, "gitadora", "latest.scores.json"), "utf8"));
   assert.equal(latest.charts[0].score, 958233);
@@ -106,8 +107,36 @@ test("pipeline follows only local detail links, saves no URLs in charts and repa
   assert.equal(JSON.stringify(latest).includes("href"), false);
   assert.equal(summary.results[0].charts_with_score, 1);
   assert.deepEqual(parseSnapshot(snap).scores.charts, latest.charts);
+  fs.writeFileSync(path.join(snap, "raw", "gf_1_1.html"), "<h2>Unknown layout</h2>");
+  assert.equal(parseSnapshot(snap).status, "suspect");
   fs.unlinkSync(path.join(snap, "raw", "dm_1.html"));
   assert.equal(parseSnapshot(snap).status, "suspect");
+});
+
+test("a temporary detail error stops optional requests but preserves the four Skill lists", async (t) => {
+  const outRoot = temp(t);
+  let details = 0;
+  const fetchPage = async (url) => {
+    const { pathname, searchParams } = new URL(url);
+    let html = profile;
+    if (pathname.endsWith("/skill.html")) {
+      html = table(searchParams.get("gtype") === "gf"
+        ? row.replace("42", searchParams.get("stype")) : "");
+    } else if (pathname.endsWith("/music_detail.html")) {
+      details++;
+      html = "<h2>エラー</h2>エラーが発生しました。<br>お手数おかけしますが、時間をおいてもう一度お試しください。";
+    }
+    return { status: 200, url, html };
+  };
+  const summary = await runScrapePipeline({ root, outRoot, fetchPage, options: { only: ["gitadora"] }, log() {} });
+  assert.equal(details, 1);
+  const run = summary.results[0];
+  assert.equal(run.status, "ok");
+  assert.equal(run.charts_with_score, 0);
+  const parsed = parseSnapshot(path.join(outRoot, "gitadora", "snapshots", run.snapshot));
+  assert.match(parsed.warnings[0], /Temporary error/);
+  assert.deepEqual(parsed.scores.charts.map(c => c.category), ["HOT", "OTHER"]);
+  assert.ok(parsed.scores.charts.every(c => c.skill === 128.56 && c.score === undefined));
 });
 
 test("a login redirect stops collection without replacing the last good snapshot", async (t) => {
