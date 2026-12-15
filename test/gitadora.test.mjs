@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { resolveSelectedGames, runScrapePipeline } from "../src/core/pipeline.mjs";
+import { loadSites } from "../src/core/sites.mjs";
+import { parseTargets, parseProfile, parseSnapshot, parseDetail } from "../src/games/gitadora.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const profile = `<div class="profile_name_frame">A &amp; B</div>
+  <table id="profile_tb"><thead><tr><th>Skill</th></tr></thead>
+  <tbody><tr><td>Skill</td><td>128.56</td><td>0.00</td></tr></tbody></table>`;
+const group = { gtype: "gf", category: "HOT" };
+const row = `<tr><td><a class="text_link" href="music_detail.html?gtype=gf&amp;index=42">A &amp; B</a>
+  <div class="part_box part_BASS"></div><div class="diff_box diff_EXTREME"></div></td>
+  <td class="diff_cell">7.00</td><td class="achive_cell">91.83 %</td>
+  <td class="skill_cell">128.56 <span>+0.10</span></td></tr>`;
+const table = (rows) => '<table class="skill_table_tb"><tbody>' + rows + '</tbody></table>';
+const detail = `<div class="md_part_BASS"></div><div class="md_list_contents"><table>
+  <thead><tr><th class="diff_EXTREME">7.00</th></tr></thead><tbody>
+  <tr><td class="r">12 回</td></tr><tr><td class="r">9 回</td></tr>
+  <tr><td class="r icon clear"></td><td class="r icon S"></td></tr>
+  <tr><td class="r">91.83%</td></tr><tr><td class="r">958,233</td></tr>
+  <tr><td class="r">532</td></tr></tbody></table></div>`;
+
+test("gitadora is opt-in and respects skip and legacy configuration", () => {
+  const sites = loadSites(root);
+  assert.deepEqual(resolveSelectedGames(sites), ["sdvx", "iidx", "popn", "jubeat", "ddr"]);
+  assert.deepEqual(resolveSelectedGames(sites, ["gitadora"]), ["gitadora"]);
+  assert.deepEqual(resolveSelectedGames(sites, ["gitadora"], ["gitadora"]), []);
+  delete sites.games.gitadora;
+  assert.deepEqual(resolveSelectedGames(sites, ["gitadora"]), []);
+});
+
+test("profile and Skill use distinct units, limit each table to 25 and keep instrument", () => {
+  assert.deepEqual(parseProfile(profile), { player_name: "A & B", gf_skill: 128.56, dm_skill: 0 });
+  const targets = parseTargets(table(row.repeat(26)), group);
+  assert.equal(targets.length, 25);
+  assert.equal(targets[24].chart.position, 25);
+  assert.deepEqual(targets[0].chart, {
+    title: "A & B", part: "BASS", difficulty: "EXTREME", level: 7, achievement: 91.83,
+    skill: 128.56, style: "GF", category: "HOT", position: 1,
+  });
+  assert.equal(parseTargets(table(row), { gtype: "dm" }), null);
+  assert.equal(parseTargets(table(row.replace("91.83", "---")), group), null);
+  assert.equal(parseTargets("<html></html>", group), null);
+});
+
+test("detail requires matching part, difficulty and achievement; DRUM can have an empty suffix", () => {
+  const chart = parseTargets(table(row), group)[0].chart;
+  const guitar = detail.replace("BASS", "GUITAR").replace("958,233", "1");
+  assert.deepEqual(parseDetail(guitar + detail, chart), {
+    score: 958233, play_count: 12, clear_count: 9, lamp: "clear", rank: "S", max_combo: 532,
+  });
+  assert.equal(parseDetail(guitar, chart), null);
+  assert.equal(parseDetail(detail.replace("EXTREME", "MASTER"), chart), null);
+  assert.equal(parseDetail(detail.replace("91.83", "97.40"), chart), null);
+  const drum = parseTargets(table(row.replace("BASS", "DRUM")), { gtype: "dm", category: "OTHER" });
+  assert.equal(parseDetail(detail.replace("BASS", ""), drum[0].chart).score, 958233);
+});
+
+function temp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitadora-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("pipeline follows only local detail links, saves no URLs in charts and reparses offline", async (t) => {
+  const outRoot = temp(t);
+  const calls = [];
+  const foreign = row.replace("music_detail.html", "https://example.org/music_detail.html")
+    .replace("part_BASS", "part_GUITAR").replace("A &amp; B", "Another");
+  const fetchPage = async (url) => {
+    const { origin, pathname, searchParams } = new URL(url);
+    calls.push(url);
+    assert.equal(origin, "https://p.eagate.573.jp");
+    let html = profile;
+    if (pathname.endsWith("/skill.html")) {
+      html = table(searchParams.get("gtype") === "gf" && searchParams.get("stype") === "1" ? row + foreign : "");
+    } else if (pathname.endsWith("/music_detail.html")) {
+      assert.equal(searchParams.get("index"), "42");
+      html = detail;
+    }
+    return { status: 200, url, html };
+  };
+  const summary = await runScrapePipeline({ root, outRoot, fetchPage, options: { only: ["gitadora"] }, log() {} });
+  assert.equal(summary.exitCode, 0);
+  assert.equal(calls.length, 7);
+  const snap = path.join(outRoot, "gitadora", "snapshots", summary.results[0].snapshot);
+  const latest = JSON.parse(fs.readFileSync(path.join(outRoot, "gitadora", "latest.scores.json"), "utf8"));
+  assert.equal(latest.charts[0].score, 958233);
+  assert.equal(latest.charts[1].score, undefined);
+  assert.equal(JSON.stringify(latest).includes("href"), false);
+  assert.equal(summary.results[0].charts_with_score, 1);
+  assert.deepEqual(parseSnapshot(snap).scores.charts, latest.charts);
+  fs.unlinkSync(path.join(snap, "raw", "dm_1.html"));
+  assert.equal(parseSnapshot(snap).status, "suspect");
+});
+
+test("a login redirect stops collection without replacing the last good snapshot", async (t) => {
+  const outRoot = temp(t);
+  fs.mkdirSync(path.join(outRoot, "gitadora"));
+  const latest = path.join(outRoot, "gitadora", "latest.scores.json");
+  fs.writeFileSync(latest, "{}");
+  let count = 0;
+  const fetchPage = async (url) => {
+    count++;
+    return { status: 200, url: count < 3 ? url : "https://p.eagate.573.jp/gate/p/login.html", html: profile };
+  };
+  const summary = await runScrapePipeline({ root, outRoot, fetchPage, options: { only: ["gitadora"] }, log() {} });
+  assert.equal(count, 3);
+  assert.equal(summary.results[0].status, "login_expired");
+  assert.equal(fs.readFileSync(latest, "utf8"), "{}");
+});
+
+test("skip-meta needs only profile and four lists, including a player with no GF records", async (t) => {
+  const outRoot = temp(t);
+  const fetchPage = async (url) => {
+    const { searchParams, pathname } = new URL(url);
+    assert.ok(!pathname.endsWith("/music_detail.html"));
+    let html = profile.replace("128.56</td><td>0.00", "0.00</td><td>128.56");
+    if (searchParams.get("gtype") === "gf") html = "プレーデータがありません";
+    if (searchParams.get("gtype") === "dm") {
+      html = table(searchParams.get("stype") === "0" ? row.replace("BASS", "DRUM") : "");
+    }
+    return { status: 200, url, html };
+  };
+  const summary = await runScrapePipeline({
+    root, outRoot, fetchPage, options: { only: ["gitadora"], skipMeta: true }, log() {},
+  });
+  assert.equal(summary.results[0].status, "ok");
+  assert.equal(summary.results[0].charts_parsed, 1);
+  assert.equal(summary.results[0].charts_with_score, 0);
+  const latest = JSON.parse(fs.readFileSync(path.join(outRoot, "gitadora", "latest.scores.json"), "utf8"));
+  assert.equal(latest.charts[0].category, "OTHER");
+  assert.equal(latest.charts[0].part, "DRUM");
+});

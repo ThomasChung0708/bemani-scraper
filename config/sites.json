@@ -120,7 +120,8 @@
       }
     },
     "gitadora": {
-      "enabled": false,
+      "enabled": true,
+      "opt_in": true,
       "title": "GITADORA GALAXY WAVE DELTA",
       "version_label": "galaxywave_delta",
       "version_slug": "gitadora_galaxywave_delta",
@@ -132,7 +133,7 @@
         "music": "music.html?gtype={gtype}",
         "music_detail": "music_detail.html?gtype={gtype}&sid={sid}&index={index}&cat={cat}&page={page}"
       },
-      "notes": "Experimental stub; disabled by default."
+      "notes": "Opt-in only. Collect HOT and OTHER Skill targets and their chart details."
     }
   }
 }

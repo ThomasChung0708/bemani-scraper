@@ -166,7 +166,7 @@ async function cmdReparse(values) {
   const game = values.reparse || values.game;
   const snapDir = values.snap;
   if (!game || !MODULES[game] || !snapDir) {
-    console.error("Usage: node src/cli.mjs reparse --game <sdvx|iidx|popn|jubeat|ddr> --snap <dir>");
+    console.error("Usage: node src/cli.mjs reparse --game <sdvx|iidx|popn|jubeat|ddr|gitadora> --snap <dir>");
     process.exitCode = 2;
     return;
   }
@@ -195,13 +195,14 @@ Usage:
   node src/cli.mjs reparse --game <game> --snap <snapshotDir>
 
 Options:
-  --only sdvx,iidx,...   Run only specified games (sdvx,iidx,popn,jubeat,ddr)
+  --only sdvx,iidx,...   Run only specified games (sdvx,iidx,popn,jubeat,ddr,gitadora)
+                         GITADORA Skill targets require explicit selection.
   --skip popn,...        Skip specified games
   --no-premium           Force Basic HTML scraping even if eaPREMIUM is active
-  --skip-meta            Skip metadata backfill (SDVX, pop'n, jubeat, DDR)
+  --skip-meta            Skip metadata backfill and GITADORA detail pages
   --force-meta           Re-fetch all metadata caches (SDVX, pop'n, jubeat, DDR)
   --current-only         Fetch current version only (IIDX / pop'n)
-  --max-pages <n>        Limit paginated pages per style/game
+  --max-pages <n>        Limit paginated pages per style/game or GITADORA detail pages
   --hook <path>          Post-scrape .mjs module or executable script
   --notify-on-expire     Send macOS notification on login_expired / blocked
 `);

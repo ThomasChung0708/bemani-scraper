@@ -16,7 +16,15 @@
 | `jubeat` | jubeat beyond the Ave. (`beyond`) | `player_name`、`player_id`、`jubility` | BSC / ADV / EXT 分數與燈號，並增量抓取明細頁補齊 `level` 與 `music_rate` | 同 Basic 路線（無額外 CSV） |
 | `ddr` | DanceDanceRevolution WORLD (`ddrworld`) | `player_name`、`player_id`、`play_count`、`flare_skill`、`flare_skill_dp`、`dan_rank`、`dan_rank_dp` | SP / DP 成績、Flare Skill 對象曲（classic / white / gold）、段位認定，並增量補齊單曲等級與遊玩次數 | Basic 即支援上述全部內容 |
 
-`config/sites.json` 另包含預設停用（`"enabled": false`）的 `gitadora` 實驗性設定草稿。
+### GITADORA GALAXY WAVE DELTA（實驗性，預設不抓取）
+
+在 Chrome 擴充功能勾選「GITADORA（Skill 對象曲）」或用 Bookmarklet 搭配
+`node src/cli.mjs collect --only gitadora`。首次測試建議加上 `--skip-meta`，只讀取個人資料與四張 Skill 表。
+
+- GuitarFreaks（GUITAR／BASS）與 DrumMania（DRUM）各取 HOT、OTHER 前 25 首。範圍限 Skill 對象曲，未涵蓋全部遊玩紀錄。
+- `out/gitadora/latest.scores.json` 的 `profile` 提供玩家名稱與 `gf_skill`、`dm_skill`。`charts` 每筆含曲名、樂器、難度、等級、組別、排名、達成率（百分比）及單曲 Skill。
+- 預設依序讀取對象曲明細（最多 100 頁），補上實際分數、最大連擊、通關狀態、評價與遊玩／通關次數。`--max-pages N` 限制明細頁數。`charts_with_score` 只計入有正分的明細，不會把達成率或 Skill 當成分數。
+- 若取得的明細數大幅減少（例如完整抓取後改用 `--skip-meta`），既有資料保護機制可能回報 `suspect`。測試時可另加 `--out-dir out/gitadora-test`，避免影響正式快照。
 
 ## 運作原理
 
@@ -144,7 +152,7 @@ npm run status
 
 | 參數 | 說明 |
 | :--- | :--- |
-| `--only sdvx,iidx,...` | 只抓取指定機台（可用值：`sdvx`、`iidx`、`popn`、`jubeat`、`ddr`） |
+| `--only sdvx,iidx,...` | 只抓取指定機台（可用值：`sdvx`、`iidx`、`popn`、`jubeat`、`ddr`、`gitadora`） |
 | `--skip popn,...` | 跳過指定機台 |
 | `--no-premium` | 即使帳號有 `eaPREMIUM`，仍強制使用 Basic HTML 路線 |
 | `--skip-meta` | 跳過譜面明細與等級的增量補齊 |

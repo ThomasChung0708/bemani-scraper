@@ -19,6 +19,8 @@ export function summarizeProfile(profile) {
     "jubility",
     "flare_skill",
     "flare_skill_dp",
+    "gf_skill",
+    "dm_skill",
   ]) {
     if (profile[key] != null && profile[key] !== "") out[key] = profile[key];
   }

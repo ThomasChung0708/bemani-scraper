@@ -8,13 +8,14 @@ import { acquireLock } from "./lock.mjs";
 import { absUrl, loadSites } from "./sites.mjs";
 import { commitSnapshot, updateGlobalStatus } from "./storage.mjs";
 import * as ddr from "../games/ddr.mjs";
+import * as gitadora from "../games/gitadora.mjs";
 import * as iidx from "../games/iidx.mjs";
 import * as jubeat from "../games/jubeat.mjs";
 import * as popn from "../games/popn.mjs";
 import * as sdvx from "../games/sdvx.mjs";
 
-export const GAME_ORDER = ["sdvx", "iidx", "popn", "jubeat", "ddr"];
-export const MODULES = { sdvx, iidx, popn, jubeat, ddr };
+export const GAME_ORDER = ["sdvx", "iidx", "popn", "jubeat", "ddr", "gitadora"];
+export const MODULES = { sdvx, iidx, popn, jubeat, ddr, gitadora };
 
 function maybeNotify(enabled, title, message) {
   if (!enabled || process.platform !== "darwin") return;
@@ -32,7 +33,8 @@ export function resolveSelectedGames(sites, onlyList = null, skipList = null) {
   return GAME_ORDER.filter((g) => {
     if (only && !only.has(g)) return false;
     if (skip.has(g)) return false;
-    return sites.games?.[g]?.enabled !== false;
+    const cfg = sites.games?.[g];
+    return Boolean(cfg && cfg.enabled !== false && (!cfg.opt_in || only));
   });
 }
 
