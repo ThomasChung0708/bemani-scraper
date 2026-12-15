@@ -136,9 +136,10 @@ function detailKey({ part, difficulty, title, achievement }) {
 }
 
 function loadMeta(file, player, warnings) {
-  if (!player || !fs.existsSync(file)) return {};
+  if (!fs.existsSync(file)) return {};
   try {
     const meta = readJson(file);
+    // A blank profile name is stored as null. Only reuse it for another null in this data directory.
     if (meta.schema_version === 1 && meta.player_name === player) return meta.charts || {};
   } catch {
     warnings.push("Unreadable GITADORA chart cache. Ignoring cached details.");
@@ -234,7 +235,7 @@ export async function fetchGame({
         }
       }
     }
-    if (player_name && meta.fetched) {
+    if (meta.fetched) {
       writeJsonAtomic(metaPath, { schema_version: 1, updated_at: nowJst(), player_name, charts });
     }
     // Freeze cache hits so offline reparse never reads a later run's live cache.

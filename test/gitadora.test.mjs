@@ -192,6 +192,22 @@ test("incremental detail fetch respects cache identity, limits, skip, force and 
   assert.deepEqual((await fetch({ player: profile.replace("A &amp; B", "Other") })).calls, ["42"]);
 });
 
+test("an empty profile name reuses details without matching a named player", async (t) => {
+  const fetch = mockGame(t);
+  const player = profile.replace("A &amp; B", "");
+  assert.equal(parseProfile(player).player_name, null);
+  const first = await fetch({ player });
+  assert.deepEqual(first.calls, ["42"]);
+  assert.equal(JSON.parse(fs.readFileSync(first.cache, "utf8")).player_name, null);
+
+  const warm = await fetch({ player });
+  assert.deepEqual(warm.calls, []);
+  assert.equal(warm.run.meta.skipped_cached, 1);
+  assert.equal(parseSnapshot(warm.snap).scores.charts[0].score, 958233);
+  assert.deepEqual((await fetch()).calls, ["42"]);
+  assert.deepEqual((await fetch({ player })).calls, ["42"]);
+});
+
 test("optional detail errors are local, while a login redirect still aborts", async (t) => {
   const fetch = mockGame(t);
   const rows = row + row.replace("42", "43").replace("A &amp; B", "Different");

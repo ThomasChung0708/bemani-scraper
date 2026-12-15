@@ -15,7 +15,7 @@
 | `popn` | pop'n music High☆Cheers!! (`popn29`) | `player_name`、`player_id`、`popn_class`、`play_count` | 樂曲成績、曲風、作曲者、獎牌與評價，並透過 `mu_lv.html` 補齊等級 | 同 Basic 路線（無額外 CSV） |
 | `jubeat` | jubeat beyond the Ave. (`beyond`) | `player_name`、`player_id`、`jubility` | BSC / ADV / EXT 分數與燈號，並增量抓取明細頁補齊 `level` 與 `music_rate` | 同 Basic 路線（無額外 CSV） |
 | `ddr` | DanceDanceRevolution WORLD (`ddrworld`) | `player_name`、`player_id`、`play_count`、`flare_skill`、`flare_skill_dp`、`dan_rank`、`dan_rank_dp` | SP / DP 成績、Flare Skill 對象曲（classic / white / gold）、段位認定，並增量補齊單曲等級與遊玩次數 | Basic 即支援上述全部內容 |
-| `gitadora` | GITADORA GALAXY WAVE DELTA（實驗性，手動啟用） | `player_name`、`gf_skill`、`dm_skill` | GF／DM 各取 HOT、OTHER 前 25 首 Skill 對象曲，依達成率變動增量補齊分數、燈號與遊玩次數 | 同 Basic 路線（無額外 CSV） |
+| `gitadora` | GITADORA GALAXY WAVE DELTA (`galaxywave_delta`) | `player_name`、`gf_skill`、`dm_skill` | 手動啟用後，GF／DM 各取 HOT、OTHER 前 25 首 Skill 對象曲，依達成率變動增量補齊分數、燈號與遊玩次數 | 同 Basic 路線（無額外 CSV） |
 
 ## 運作原理
 
